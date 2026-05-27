@@ -1,7 +1,7 @@
 {
 	"id": "damage-log",
 	"title": "Damage Log (Xeno)",
-	"description": "Displays damage and healing to tokens in a separate chatlog tab. Personal fork for Xeno's campaign — adds damage-type detection and Endurance/Soulstrike homebrew mechanics.",
+	"description": "Displays damage and healing to tokens in a separate chatlog tab. Personal fork for Xeno's campaign — adds damage-type detection and Endurance/Soul homebrew mechanics.",
 	"version": "1.0.0",
 	"library": false,
 	"compatibility": {
