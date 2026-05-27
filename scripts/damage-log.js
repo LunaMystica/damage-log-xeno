@@ -40,6 +40,12 @@ class DamageLog {
 		this.damageTypeText = '';
 		this.prevScrollTop = 0;
 		this.isCreatingDamageLogMessage = 0;
+		// Per-actor debounced emit state. midi-qol fires preUpdateActor (HP)
+		// and preUpdateItem (Endurance/Soul, via xeno-homebrew-mechanics) in
+		// unpredictable order with significant gaps. We buffer everything per
+		// actor and flush after a quiet window so HP + item changes land in one
+		// damage-log message regardless of which hook fires last.
+		this.pendingEmits = new Map();
 
 		if (!this.systemConfig) {
 			Hooks.once('ready', () =>
@@ -80,6 +86,7 @@ class DamageLog {
 
 		Hooks.on('preUpdateActor', this.#onPreUpdateActor.bind(this));
 		Hooks.on('updateActor', this.#onUpdateActor.bind(this));
+		Hooks.on('preUpdateItem', this.#onPreUpdateItem.bind(this));
 		Hooks.on(
 			'preUpdateChatMessage',
 			this.#onPreUpdateChatMessage.bind(this),
@@ -512,6 +519,11 @@ class DamageLog {
 		);
 	}
 
+	/** Gated console.log — emits only when the "debug" setting is enabled. */
+	#debug(...args) {
+		if (this.settings.debug) console.log(...args);
+	}
+
 	/**
 	 * Handle the "preUpdateActor" hook.
 	 * Calculate the difference between the old and new HP values for the actor and creates the damage log chat message.
@@ -522,8 +534,6 @@ class DamageLog {
 
 		// Try to capture the damage type from the latest damage roll
 		this.#updateDamageTypesFromLastMessage();
-
-		const speaker = ChatMessage.getSpeaker({ actor, token: actor.token });
 
 		// Get a nested property of an object using a string.
 		const getAttrib = (obj, path) => {
@@ -572,22 +582,98 @@ class DamageLog {
 
 		if (foundry.utils.isEmpty(flags)) return;
 
-		const { isHealing, totalDiff } = this.#analyseFlags(flags);
+		// Key by actor.uuid: unlinked tokens cloned from the same base actor
+		// share actor.id but have unique uuids (Scene.X.Token.Y.Actor.Z), so
+		// using uuid prevents 5 dummies from collapsing into one entry.
+		const actorKey = actor.uuid;
 
-		// Only apply Endurance / Soul logic on DAMAGE, never on healing
-		if (!isHealing) {
-			const homebrewChanges = await this.#handleHomebrewMechanics(
-				actor,
-				flags,
+		// If a previous entry is in its post-emit grace period, a new HP event
+		// means a new attack — retire the old entry so this gets its own message.
+		const existing = this.pendingEmits.get(actorKey);
+		if (existing?.messageId) {
+			this.#debug(
+				`[damage-log] preUpdateActor: new HP event during grace — retiring previous entry for ${actor.name}`,
 			);
-			if (homebrewChanges.length > 0) {
-				flags.changes.push(...homebrewChanges);
-			}
+			this.#retirePending(actorKey);
 		}
+
+		const entry = this.#getOrCreatePending(actor);
+		entry.hpFlags = flags;
+		entry.damageTypeText = this.damageTypeText ?? '';
+		this.#debug(
+			`[damage-log] preUpdateActor: captured HP for ${actor.name} (${actorKey}) — scheduling flush`,
+		);
+		this.#scheduleFlush(actorKey);
+	}
+
+	#getOrCreatePending(actor) {
+		const actorKey = actor.uuid;
+		let entry = this.pendingEmits.get(actorKey);
+		if (!entry) {
+			entry = {
+				actor,
+				speaker: ChatMessage.getSpeaker({
+					actor,
+					token: actor.token,
+				}),
+				hpFlags: null,
+				itemChanges: [],
+				damageTypeText: '',
+				debounceTimer: null,
+				messageId: null,
+				graceTimer: null,
+			};
+			this.pendingEmits.set(actorKey, entry);
+		}
+		return entry;
+	}
+
+	#retirePending(actorId) {
+		const entry = this.pendingEmits.get(actorId);
+		if (!entry) return;
+		if (entry.debounceTimer) clearTimeout(entry.debounceTimer);
+		if (entry.graceTimer) clearTimeout(entry.graceTimer);
+		this.pendingEmits.delete(actorId);
+	}
+
+	#scheduleFlush(actorId) {
+		const entry = this.pendingEmits.get(actorId);
+		if (!entry) return;
+		if (entry.debounceTimer) clearTimeout(entry.debounceTimer);
+		entry.debounceTimer = setTimeout(() => this.#flush(actorId), 500);
+	}
+
+	async #flush(actorId) {
+		const entry = this.pendingEmits.get(actorId);
+		if (!entry) return;
+		entry.debounceTimer = null;
+
+		// Only emit when HP changed. Item-only events (e.g. attacker Soul gain
+		// without taking damage) are already logged by xeno-homebrew-mechanics
+		// and don't need a damage-log entry.
+		if (!entry.hpFlags) {
+			this.#debug(
+				`[damage-log] flush ${entry.actor.name}: no HP change — skipping (item-only event)`,
+			);
+			this.#retirePending(actorId);
+			return;
+		}
+
+		const flags = entry.hpFlags;
+		if (entry.itemChanges.length > 0) {
+			flags.changes ??= [];
+			flags.changes.push(...entry.itemChanges);
+			entry.itemChanges = [];
+		}
+
+		const { isHealing, totalDiff } = this.#analyseFlags(flags);
+		this.#debug(
+			`[damage-log] flush ${entry.actor.name}: emitting`,
+		);
 
 		const flavorOptions = {
 			diff: Math.abs(totalDiff),
-			damageType: this.damageTypeText ?? '',
+			damageType: entry.damageTypeText,
 		};
 
 		const content = flags.changes.reduce((prev, curr) => {
@@ -604,15 +690,13 @@ class DamageLog {
 				flavorOptions,
 			),
 			content,
-			speaker,
-			whisper: this.#calculteWhisperData(actor, isHealing),
+			speaker: entry.speaker,
+			whisper: this.#calculteWhisperData(entry.actor, isHealing),
 		};
 
 		const nMessages = document.getElementById('chat-popout') ? 2 : 1;
 		this.isCreatingDamageLogMessage += nMessages;
 
-		// isCreatingDamageLogMessage should get decremented in #onScrollBottom, but reset it after 500ms in case that
-		// callback doesn't happen for some reason.
 		setTimeout(() => {
 			if (this.isCreatingDamageLogMessage > 0)
 				this.isCreatingDamageLogMessage -= Math.min(
@@ -621,7 +705,49 @@ class DamageLog {
 				);
 		}, 500);
 
-		ChatMessage.create(chatData, {});
+		const message = await ChatMessage.create(chatData, {});
+		entry.messageId = message?.id ?? null;
+		entry.isHealing = isHealing;
+
+		// Hold the entry open for a grace period so late item updates can be
+		// folded into the existing message instead of being dropped or spawning
+		// a duplicate entry.
+		entry.graceTimer = setTimeout(() => {
+			this.#debug(
+				`[damage-log] grace expired for ${entry.actor.name} — retiring entry`,
+			);
+			this.#retirePending(actorId);
+		}, 5000);
+	}
+
+	async #appendItemToMessage(entry, change) {
+		const message = game.messages.get(entry.messageId);
+		if (!message) {
+			this.#debug(
+				`[damage-log] appendItemToMessage: message ${entry.messageId} not found — dropping late ${change.name} update`,
+			);
+			return;
+		}
+
+		const existingFlags =
+			message.getFlag('damage-log') ??
+			message.flags?.['damage-log'] ??
+			{};
+		const flags = foundry.utils.duplicate(existingFlags);
+		flags.changes ??= [];
+		flags.changes.push(change);
+
+		const content = flags.changes.reduce((prev, curr) => {
+			return prev + `${curr.id}: ${curr.old} -&gt; ${curr.new} `;
+		}, '');
+
+		this.#debug(
+			`[damage-log] appending late ${change.name} change to message ${entry.messageId} for ${entry.actor.name}`,
+		);
+		await message.update({
+			content,
+			flags: { 'damage-log': flags },
+		});
 	}
 
 	/**
@@ -991,86 +1117,60 @@ class DamageLog {
 	}
 
 	/**
-	 * Handle homebrew Endurance and Soul item mechanics.
-	 * Endurance: on a vulnerability hit, +40 to system.uses.spent (capped at max).
-	 * Soul: on damage, subtract floor(damage * 3 / 2.5) from system.uses.spent (floor 0).
-	 * @returns {Array} Array of changes to include in the damage log
+	 * Buffers Endurance/Soul item updates so #handleHomebrewMechanics can read
+	 * the real diff written by xeno-homebrew-mechanics rather than predicting it.
 	 */
-	async #handleHomebrewMechanics(actor, flags) {
-		const changes = [];
+	#onPreUpdateItem(item, updateData, options, userId) {
+		if (item.name !== 'Endurance' && item.name !== 'Soul') return;
+		if (userId !== game.user.id) return;
 
-		// Only when HP actually went down
-		const hpChange = flags.changes.find((c) => c.id === 'hp');
-		if (!hpChange || hpChange.diff >= 0) return changes;
+		const newSpent = foundry.utils.getProperty(
+			updateData,
+			'system.uses.spent',
+		);
+		if (newSpent == null) return;
 
-		const damageAmount = Math.abs(hpChange.diff);
+		const oldSpent = item.system?.uses?.spent ?? 0;
+		if (oldSpent === newSpent) return;
 
-		// Check if vulnerability was triggered (dnd5e-style dv)
-		let vulnerabilityHit = false;
-		if (this.damageTypes?.length && actor.system?.traits?.dv) {
-			const dv = actor.system.traits.dv;
-			const values = dv.value ?? dv ?? [];
-			const dvSet = values instanceof Set ? values : new Set(values);
+		const actor = item.parent;
+		if (!actor) return;
 
-			for (const dt of this.damageTypes) {
-				if (dvSet.has(dt)) {
-					vulnerabilityHit = true;
-					break;
-				}
-			}
+		const maxUses = item.system?.uses?.max ?? 0;
+		if (maxUses === 0) return;
+
+		const oldDisplay = maxUses - oldSpent;
+		const newDisplay = maxUses - newSpent;
+
+		const change = {
+			id: `item-${item.id}`,
+			itemId: item.id,
+			name: item.name,
+			old: oldDisplay,
+			new: newDisplay,
+			diff: newDisplay - oldDisplay,
+			invert: false,
+			spentOld: oldSpent,
+			spentNew: newSpent,
+			spentDelta: newSpent - oldSpent,
+		};
+
+		const entry = this.#getOrCreatePending(actor);
+
+		// If the chat message has already been emitted (grace period), patch it
+		// in place rather than buffering for a flush that won't happen.
+		if (entry.messageId) {
+			this.#debug(
+				`[damage-log] preUpdateItem: late ${item.name} for ${actor.name} — appending to existing message`,
+			);
+			this.#appendItemToMessage(entry, change);
+			return;
 		}
 
-		const homebrewItems =
-			actor.items?.filter(
-				(i) => i.name === 'Endurance' || i.name === 'Soul',
-			) ?? [];
-
-		for (const item of homebrewItems) {
-			const maxUses = item.system?.uses?.max ?? 0;
-			const oldSpent = item.system?.uses?.spent ?? 0;
-
-			if (maxUses === 0) continue;
-
-			let newSpent = oldSpent;
-
-			if (item.name === 'Endurance') {
-				if (!vulnerabilityHit) continue;
-				newSpent = Math.min(maxUses, oldSpent + 40);
-			} else if (item.name === 'Soul') {
-				const soulGain = Math.floor((damageAmount * 3) / 2.5);
-				newSpent = Math.max(0, oldSpent - soulGain);
-			}
-
-			const rawDiff = newSpent - oldSpent;
-			if (rawDiff === 0) continue;
-
-			// Visibility rules depend on the STARTING value only.
-			if (
-				(item.name === 'Endurance' && oldSpent === maxUses) ||
-				(item.name === 'Soul' && oldSpent === 0)
-			) {
-				continue;
-			}
-
-			// Display as remaining uses (max - spent) for both items.
-			const oldDisplay = maxUses - oldSpent;
-			const newDisplay = maxUses - newSpent;
-			const displayDiff = newDisplay - oldDisplay;
-
-			changes.push({
-				id: `item-${item.id}`,
-				itemId: item.id,
-				name: item.name,
-				old: oldDisplay,
-				new: newDisplay,
-				diff: displayDiff,
-				invert: false,
-				spentOld: oldSpent,
-				spentNew: newSpent,
-				spentDelta: rawDiff,
-			});
-		}
-
-		return changes;
+		entry.itemChanges.push(change);
+		this.#debug(
+			`[damage-log] preUpdateItem: buffered ${item.name} for ${actor.name} (${actor.uuid}) — ${oldSpent} → ${newSpent}, scheduling flush`,
+		);
+		this.#scheduleFlush(actor.uuid);
 	}
 }

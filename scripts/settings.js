@@ -109,6 +109,16 @@ export class DamageLogSettings {
 			onChange: () => this.clampToMin = game.settings.get("damage-log", "clampToMin")
 		});
 
+		game.settings.register("damage-log", "debug", {
+			name: game.i18n.localize("damage-log.settings.debug"),
+			hint: game.i18n.localize("damage-log.settings.debug-hint"),
+			scope: 'client',
+			config: true,
+			type: Boolean,
+			default: false,
+			onChange: () => this.debug = game.settings.get("damage-log", "debug")
+		});
+
 		game.settings.register("damage-log", "dbVersion", {
 			scope: 'world',
 			config: false,
@@ -125,6 +135,7 @@ export class DamageLogSettings {
 		this.hideHealingInLimitedInfo = game.settings.get("damage-log", "hideHealingInLimitedInfo");
 		this.clampToMax = game.settings.get("damage-log", "clampToMax");
 		this.clampToMin = game.settings.get("damage-log", "clampToMin");
+		this.debug = game.settings.get("damage-log", "debug");
 	}
 
 	/**

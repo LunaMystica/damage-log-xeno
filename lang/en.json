@@ -70,6 +70,9 @@
 	"damage-log.settings.clamp-to-min": "Clamp to min HP",
 	"damage-log.settings.clamp-to-min-hint": "When re-applying damage or reverting healing, prevent the character's HP going under its current allowed minimum value",
 
+	"damage-log.settings.debug": "Debug logging",
+	"damage-log.settings.debug-hint": "Log Endurance/Soul buffer and flush activity to the browser console. For troubleshooting only.",
+
 	"damage-log.settings.none": "None",
 	"damage-log.settings.limited": "Limited",
 	"damage-log.settings.observer": "Observer",
