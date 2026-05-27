@@ -1,0 +1,192 @@
+{
+	"id": "damage-log",
+	"title": "Damage Log (Xeno)",
+	"description": "Displays damage and healing to tokens in a separate chatlog tab. Personal fork for Xeno's campaign — adds damage-type detection and Endurance/Soulstrike homebrew mechanics.",
+	"version": "1.0.0",
+	"library": false,
+	"compatibility": {
+		"minimum": "10",
+		"verified": "14"
+	},
+	"authors": [
+		{
+			"name": "LunaMystica"
+		},
+		{
+			"name": "Alan Davies (upstream)",
+			"discord": "cs96and#3764",
+			"ko-fi": "cs96and"
+		}
+	],
+	"relationships": {
+		"requires": [
+			{
+				"id": "lib-wrapper",
+				"type": "module"
+			}
+		],
+		"systems": [
+			{
+				"id": "a5e",
+				"type": "system"
+			},
+			{
+				"id": "ac2d20",
+				"type": "system"
+			},
+			{
+				"id": "age-of-sigmar-soulbound",
+				"type": "system"
+			},
+			{
+				"id": "archmage",
+				"type": "system"
+			},
+			{
+				"id": "black-flag",
+				"type": "system"
+			},
+			{
+				"id": "CoC7",
+				"type": "system"
+			},
+			{
+				"id": "cy-borg",
+				"type": "system"
+			},
+			{
+				"id": "D35E",
+				"type": "system"
+			},
+			{
+				"id": "daggerheart",
+				"type": "system"
+			},
+			{
+				"id": "demonlord",
+				"type": "system"
+			},
+			{
+				"id": "dnd5e",
+				"type": "system"
+			},
+			{
+				"id": "dragonbane",
+				"type": "system"
+			},
+			{
+				"id": "fallout",
+				"type": "system"
+			},
+			{
+				"id": "fantastic-depths",
+				"type": "system"
+			},
+			{
+				"id": "gurps",
+				"type": "system"
+			},
+			{
+				"id": "mosh",
+				"type": "system"
+			},
+			{
+				"id": "nimble",
+				"type": "system"
+			},
+			{
+				"id": "pf1",
+				"type": "system"
+			},
+			{
+				"id": "pf2e",
+				"type": "system"
+			},
+			{
+				"id": "pirateborg",
+				"type": "system"
+			},
+			{
+				"id": "sf2e",
+				"type": "system"
+			},
+			{
+				"id": "shadowdark",
+				"type": "system"
+			},
+			{
+				"id": "shaper",
+				"type": "system"
+			},
+			{
+				"id": "sw5e",
+				"type": "system"
+			},
+			{
+				"id": "swade",
+				"type": "system"
+			},
+			{
+				"id": "tormenta20",
+				"type": "system"
+			},
+			{
+				"id": "tresdetv",
+				"type": "system"
+			},
+			{
+				"id": "vaarfeu",
+				"type": "system"
+			},
+			{
+				"id": "vagabond",
+				"type": "system"
+			},
+			{
+				"id": "worldbuilding",
+				"type": "system"
+			}
+		]
+	},
+	"esmodules": [
+		"scripts/damage-log.js",
+		"scripts/migration.js",
+		"scripts/settings.js",
+		"scripts/systems.js",
+		"scripts/util.js"
+	],
+	"scripts": [],
+	"styles": [
+		"styles/damage-log.css"
+	],
+	"languages": [
+		{
+			"lang": "en",
+			"name": "English",
+			"path": "lang/en.json"
+		},
+		{
+			"lang": "de",
+			"name": "Deutsch",
+			"path": "lang/de.json"
+		},
+		{
+			"lang": "pt-BR",
+			"name": "Português (Brasil)",
+			"path": "lang/pt_BR.json"
+		},
+		{
+			"lang": "cn",
+			"name": "中文（简体）",
+			"path": "lang/cn.json"
+		},
+		{
+			"lang": "es",
+			"name": "Español",
+			"path": "lang/es.json"
+		}
+	],
+	"url": "https://github.com/LunaMystica/damage-log-xeno",
+	"manifest": "https://github.com/LunaMystica/damage-log-xeno/releases/latest/download/module.json",
+	"download": "https://github.com/LunaMystica/damage-log-xeno/releases/latest/download/module.zip"
+}

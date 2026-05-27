@@ -1,0 +1,58 @@
+name: Release Creation
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  build:
+    runs-on: codeberg-tiny
+    steps:
+    - uses: actions/checkout@v6
+
+    # Substitute the Manifest and Download URLs in the module.json
+    - run: |
+        jq --arg version "${{ forgejo.ref_name }}" \
+           --arg url "${{ forgejo.server_url }}/${{ forgejo.repository }}" \
+           --arg manifest "${{ forgejo.server_url }}/${{ forgejo.repository }}/releases/download/latest/module.json" \
+           --arg download "${{ forgejo.server_url }}/${{ forgejo.repository }}/releases/download/${{ forgejo.ref_name }}/module.zip" \
+           --arg changelog "${{ forgejo.server_url }}/${{ forgejo.repository }}/releases/tag/${{ forgejo.ref_name }}" \
+           '.version = $version | .url = $url | .manifest = $manifest | .download = $download | .changelog = $changelog' \
+           module.json > module.json.tmp && mv module.json.tmp module.json
+
+    # Create a zip file with all files required by the module to add to the release
+    - run: |
+        mkdir -p release-files
+        cp module.json release-files/
+        zip -r release-files/module.zip lang/ scripts/ styles/ templates/ LICENSE module.json
+
+    # Get current release body and draft & pre-release flags.
+    - id: release_info
+      run: |
+        curl -X 'GET' -H 'accept: application/json' \
+          '${{ forgejo.api_url }}/repos/${{ forgejo.repository }}/releases/tags/${{ forgejo.ref_name }}' > release_info.json
+        {
+          echo "body<<EOF"
+          jq -r '.body' release_info.json
+          echo "EOF"
+        } >> $GITHUB_OUTPUT
+        echo "draft=$(jq '.draft' release_info.json)" >> $FORGEJO_OUTPUT
+        echo "prerelease=$(jq '.prerelease' release_info.json)" >> $FORGEJO_OUTPUT
+
+    # Create a release for this specific version
+    - uses: https://code.forgejo.org/actions/forgejo-release@v2
+      with:
+        direction: upload
+        override: true
+        release-dir: release-files
+        release-notes: ${{ steps.release_info.outputs.body }}
+        draft: ${{ steps.release_info.outputs.draft }}
+        prerelease: ${{ steps.release_info.outputs.prerelease }}
+        token: ${{ secrets.FORGEJO_TOKEN }}
+
+    # Publish the release to FoundryVTT's package repository.
+    - if: ${{ !forgejo.event.release.unpublished && !forgejo.event.release.prerelease }}
+      uses: https://github.com/cs96and/FoundryVTT-release-package.git@v1
+      with:
+        package-token: ${{ secrets.FOUNDRY_PACKAGE_TOKEN }}
+        manifest-url: ${{ forgejo.server_url }}/${{ forgejo.repository }}/releases/download/${{ forgejo.ref_name }}/module.json
